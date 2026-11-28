@@ -1,0 +1,471 @@
+# Board: Generic ESP32-S3 Board (Generic)
+# Definition: definitions/boards/generic-esp32s3/manifest.yaml
+
+esphome:
+  name: label-dial
+  friendly_name: label-dial
+
+esp32:
+  variant: esp32s3
+  framework:
+    type: esp-idf
+
+logger:
+
+api:
+  encryption:
+    key: !secret label_dial_api_key
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: label-dial Fallback Hotspot
+    password: !secret label_dial_ap_password
+
+captive_portal:
+
+# =====================================================================
+# M5Stack Dial v1.1 -- label dial with three modes
+# =====================================================================
+#   Swipe left/right on the screen to switch:  Milk  <->  Food  <->  Toddler
+#   Milk:    turn knob for oz (starts "-.-"), press -> breast-milk label
+#   Food:    press -> leftovers label (made date, fridge/freezer use-by)
+#   Toddler: starts on "Mystery!"; turn knob to pick a sticker, press to print
+#            (the add-on enforces a 30 s cooldown so mashing doesn't empty
+#            the roll). Goes back to Mystery after each print.
+#   After 2 minutes untouched the dial returns to Milk, so a 3am press never
+#   prints a dinosaur.
+# Prints POST straight to the label add-on on Home Assistant (port 8099).
+# Sticker pictures are the same 1-bit PNGs the add-on prints, pulled from
+# GitHub at compile time.
+# ---------------------------------------------------------------------
+
+globals:
+  - id: mode               # 0 = Milk, 1 = Food, 2 = Toddler
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: oz_value
+    type: float
+    restore_value: no
+    initial_value: '4.0'
+  - id: oz_set
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: sticker_idx        # -1 = Mystery
+    type: int
+    restore_value: no
+    initial_value: '-1'
+  - id: status_text
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: status_ok
+    type: bool
+    restore_value: no
+    initial_value: 'true'
+  - id: busy
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: touch_x0
+    type: int
+    restore_value: no
+    initial_value: '-1'
+  - id: touch_x1
+    type: int
+    restore_value: no
+    initial_value: '-1'
+  - id: last_activity
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: sticker_keys
+    type: std::vector<std::string>
+    restore_value: no
+    initial_value: 'std::vector<std::string>{"garbage_truck", "dump_truck", "fire_truck", "excavator", "tractor", "school_bus", "cement_mixer", "rocket", "airplane", "train", "helicopter", "puppy", "kitty", "elephant", "lion", "fish", "owl", "duck", "turtle", "dino", "penguin", "bunny"}'
+  - id: sticker_names
+    type: std::vector<std::string>
+    restore_value: no
+    initial_value: 'std::vector<std::string>{"Garbage Truck", "Dump Truck", "Fire Truck", "Digger", "Tractor", "Bus", "Cement Mixer", "Rocket", "Airplane", "Choo Choo", "Helicopter", "Puppy", "Kitty", "Elephant", "Lion", "Fishy", "Owl", "Ducky", "Turtle", "Dino", "Penguin", "Bunny"}'
+
+http_request:
+  timeout: 8s
+
+spi:
+  clk_pin: GPIO6
+  mosi_pin: GPIO5
+
+i2c:
+  - id: internal_i2c
+    sda: GPIO11
+    scl: GPIO12
+
+output:
+  - platform: ledc
+    pin: GPIO3
+    id: buzzer_out
+  - platform: ledc
+    pin: GPIO9
+    id: backlight_out
+
+light:
+  - platform: monochromatic
+    output: backlight_out
+    id: display_backlight
+    internal: true
+    restore_mode: ALWAYS_ON
+
+rtttl:
+  output: buzzer_out
+
+color:
+  - id: c_grey
+    red: 47%
+    green: 47%
+    blue: 47%
+  - id: c_green
+    red: 25%
+    green: 90%
+    blue: 35%
+  - id: c_red
+    red: 95%
+    green: 35%
+    blue: 30%
+  - id: c_yellow
+    red: 100%
+    green: 82%
+    blue: 20%
+
+font:
+  - file: "gfonts://Roboto@700"
+    id: font_big
+    size: 86
+    glyphs: "0123456789.-?"
+  - file: "gfonts://Roboto@500"
+    id: font_med
+    size: 34
+  - file: "gfonts://Roboto@400"
+    id: font_small
+    size: 24
+  - file: "gfonts://Roboto@500"
+    id: font_hint
+    size: 20
+
+image:
+  - id: img_garbage_truck
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/garbage_truck.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_dump_truck
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/dump_truck.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_fire_truck
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/fire_truck.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_excavator
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/excavator.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_tractor
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/tractor.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_school_bus
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/school_bus.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_cement_mixer
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/cement_mixer.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_rocket
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/rocket.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_airplane
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/airplane.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_train
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/train.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_helicopter
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/helicopter.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_puppy
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/puppy.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_kitty
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/kitty.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_elephant
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/elephant.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_lion
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/lion.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_fish
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/fish.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_owl
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/owl.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_duck
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/duck.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_turtle
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/turtle.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_dino
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/dino.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_penguin
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/penguin.png"
+    type: BINARY
+    resize: 150x120
+  - id: img_bunny
+    file: "https://raw.githubusercontent.com/jmartz/ha-label-printer-addon/main/label_printer/stickers/png/bunny.png"
+    type: BINARY
+    resize: 150x120
+
+script:
+  - id: touched            # any interaction keeps the current mode alive
+    then:
+      - lambda: 'id(last_activity) = millis();'
+  - id: set_mode
+    parameters:
+      m: int
+    then:
+      - lambda: |-
+          id(mode) = ((m % 3) + 3) % 3;
+          id(status_text) = "";
+          id(oz_set) = false;
+          id(oz_value) = 4.0f;
+          id(sticker_idx) = -1;
+      - rtttl.play: "swipe:d=32,o=6,b=200:e"
+  - id: finish
+    then:
+      - delay: 2500ms
+      - lambda: |-
+          id(status_text) = "";
+          id(busy) = false;
+          id(oz_set) = false;
+          id(oz_value) = 4.0f;
+          id(sticker_idx) = -1;
+
+touchscreen:
+  - platform: ft5x06
+    id: touch
+    i2c_id: internal_i2c
+    address: 0x38
+    display: dial_display
+    on_update:
+      - lambda: |-
+          if (!touches.empty()) {
+            if (id(touch_x0) < 0) id(touch_x0) = touches[0].x_org;
+            id(touch_x1) = touches[0].x;
+          }
+    on_release:
+      - lambda: |-
+          int dx = id(touch_x1) - id(touch_x0);
+          int x0 = id(touch_x0);
+          id(touch_x0) = -1;
+          id(touch_x1) = -1;
+          if (x0 < 0 || id(busy)) return;
+          id(touched).execute();
+          if (dx <= -50) id(set_mode).execute(id(mode) + 1);       // swipe left  -> next
+          else if (dx >= 50) id(set_mode).execute(id(mode) - 1);   // swipe right -> previous
+
+interval:
+  - interval: 5s
+    then:
+      - lambda: |-
+          if (id(mode) != 0 && !id(busy) && millis() - id(last_activity) > 120000)
+            id(set_mode).execute(0);
+
+display:
+  - platform: ili9xxx
+    id: dial_display
+    model: GC9A01A
+    cs_pin: GPIO7
+    dc_pin: GPIO4
+    reset_pin: GPIO8
+    invert_colors: true
+    update_interval: 120ms
+    lambda: |-
+      it.fill(Color::BLACK);
+      const int cx = it.get_width() / 2;
+      const int cy = it.get_height() / 2;
+      static image::Image *imgs[] = {id(img_garbage_truck), id(img_dump_truck), id(img_fire_truck), id(img_excavator), id(img_tractor), id(img_school_bus), id(img_cement_mixer), id(img_rocket), id(img_airplane), id(img_train), id(img_helicopter), id(img_puppy), id(img_kitty), id(img_elephant), id(img_lion), id(img_fish), id(img_owl), id(img_duck), id(img_turtle), id(img_dino), id(img_penguin), id(img_bunny)};
+      const int n = 22;
+      const char *titles[] = {"Milk", "Food", "Toddler"};
+
+      // page title + dots
+      it.print(cx, 20, id(font_hint), id(c_grey), TextAlign::TOP_CENTER, titles[id(mode)]);
+      for (int i = 0; i < 3; i++) {
+        int x = cx - 18 + i * 18;
+        if (i == id(mode)) it.filled_circle(x, 222, 5, Color::WHITE);
+        else it.circle(x, 222, 5, id(c_grey));
+      }
+
+      if (id(mode) == 0) {
+        if (id(oz_set))
+          it.printf(cx, 62, id(font_big), Color::WHITE, TextAlign::TOP_CENTER, "%.1f", id(oz_value));
+        else
+          it.print(cx, 62, id(font_big), Color::WHITE, TextAlign::TOP_CENTER, "-.-");
+        it.print(cx, 146, id(font_med), Color::WHITE, TextAlign::TOP_CENTER, "oz");
+      } else if (id(mode) == 1) {
+        it.print(cx, 84, id(font_med), Color::WHITE, TextAlign::TOP_CENTER, "Leftovers");
+        it.print(cx, 128, id(font_small), id(c_grey), TextAlign::TOP_CENTER, "4 days fridge");
+      } else {
+        int k = id(sticker_idx);
+        if (k < 0) {
+          it.print(cx, 52, id(font_big), id(c_yellow), TextAlign::TOP_CENTER, "?");
+          it.print(cx, 146, id(font_med), id(c_yellow), TextAlign::TOP_CENTER, "Mystery!");
+        } else {
+          it.rectangle(cx - 79, 44, 158, 128, Color::BLACK);
+          it.filled_rectangle(cx - 78, 45, 156, 126, Color::WHITE);
+          it.image(cx - 75, 48, imgs[k], Color::BLACK, Color::WHITE);
+          it.print(cx, 176, id(font_hint), Color::WHITE, TextAlign::TOP_CENTER,
+                   id(sticker_names)[k].c_str());
+        }
+      }
+
+      // bottom line: status, or what a press does
+      if (!id(status_text).empty())
+        it.print(cx, 192, id(font_hint), id(status_ok) ? id(c_green) : id(c_red),
+                 TextAlign::TOP_CENTER, id(status_text).c_str());
+      else if (!(id(mode) == 2 && id(sticker_idx) >= 0))
+        it.print(cx, 192, id(font_hint), id(c_grey), TextAlign::TOP_CENTER,
+                 id(mode) == 0 ? "turn, then press" : "press to print");
+
+sensor:
+  - platform: rotary_encoder
+    id: dial_encoder
+    pin_a: GPIO40
+    pin_b: GPIO41
+    on_clockwise:
+      - script.execute: touched
+      - lambda: |-
+          if (id(busy)) return;
+          if (id(mode) == 0) {
+            if (!id(oz_set)) { id(oz_set) = true; id(oz_value) = 4.0f; }
+            else id(oz_value) = std::min(20.0f, id(oz_value) + 0.1f);
+          } else if (id(mode) == 2) {
+            int n = id(sticker_keys).size();
+            id(sticker_idx) = (id(sticker_idx) + 1 >= n) ? -1 : id(sticker_idx) + 1;
+          }
+    on_anticlockwise:
+      - script.execute: touched
+      - lambda: |-
+          if (id(busy)) return;
+          if (id(mode) == 0) {
+            if (!id(oz_set)) { id(oz_set) = true; id(oz_value) = 4.0f; }
+            else id(oz_value) = std::max(0.0f, id(oz_value) - 0.1f);
+          } else if (id(mode) == 2) {
+            int n = id(sticker_keys).size();
+            id(sticker_idx) = (id(sticker_idx) <= -1) ? n - 1 : id(sticker_idx) - 1;
+          }
+
+  - platform: wifi_signal
+    name: "M5Dial WiFi signal"
+    update_interval: 60s
+  - platform: uptime
+    name: "M5Dial uptime"
+  - platform: debug
+    free:
+      name: "M5Dial heap free"
+    block:
+      name: "M5Dial heap largest block"
+    loop_time:
+      name: "M5Dial loop time"
+
+binary_sensor:
+  - platform: status
+    name: "M5Dial status"
+  - platform: gpio
+    id: screen_button
+    pin:
+      number: GPIO42
+      inverted: true
+      mode:
+        input: true
+        pullup: true
+    on_press:
+      - script.execute: touched
+      - if:
+          condition:
+            lambda: 'return id(busy);'
+          then:
+            - logger.log: "busy, press ignored"
+          else:
+            - lambda: |-
+                id(busy) = true;
+                id(status_ok) = true;
+                id(status_text) = "printing...";
+            - rtttl.play: "tick:d=32,o=6,b=200:c"
+            - http_request.post:
+                url: !lambda |-
+                  const std::string base = "http://192.168.10.35:8099";
+                  if (id(mode) == 1) return base + "/print?type=food";
+                  if (id(mode) == 2) {
+                    if (id(sticker_idx) < 0) return base + "/sticker";
+                    return base + "/sticker?key=" + id(sticker_keys)[id(sticker_idx)];
+                  }
+                  if (id(oz_set)) return str_sprintf("%s/print?oz=%.1f", base.c_str(), id(oz_value));
+                  return base + "/print";
+                on_response:
+                  then:
+                    - lambda: |-
+                        int code = response->status_code;
+                        if (code == 200) {
+                          id(status_ok) = true;
+                          id(status_text) = id(mode) == 2 ? "Here it comes!" : "Printed!";
+                        } else if (code == 429) {
+                          id(status_ok) = false;
+                          id(status_text) = "wait a little...";
+                        } else {
+                          id(status_ok) = false;
+                          id(status_text) = "printer problem";
+                        }
+                    - if:
+                        condition:
+                          lambda: 'return response->status_code == 200;'
+                        then:
+                          - rtttl.play: "done:d=16,o=6,b=180:c,e,g"
+                        else:
+                          - rtttl.play: "nope:d=8,o=5,b=180:g,c"
+                on_error:
+                  then:
+                    - lambda: |-
+                        id(status_ok) = false;
+                        id(status_text) = "can't reach printer";
+                    - rtttl.play: "nope:d=8,o=5,b=180:g,c"
+            - script.execute: finish
+
+debug:
+  update_interval: 30s
+
+text_sensor:
+  - platform: debug
+    reset_reason:
+      name: "M5Dial reset reason"
