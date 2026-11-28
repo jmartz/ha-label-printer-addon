@@ -107,6 +107,8 @@ success. Since 3.8.0 every Brother job checks the QL's status page
 
 ## Toddler sticker button
 
+`POST /print?type=food` prints a leftovers label (made date, What: write-in, fridge 4 days / freezer 3 months).
+
 `POST /sticker` prints a random truck or animal sticker (original line art,
 ~55 mm square with a big caption like "DUMP TRUCK!") on the Brother QL.
 Presses within 30 s of the last sticker get `429 {"status":"cooldown"}` and

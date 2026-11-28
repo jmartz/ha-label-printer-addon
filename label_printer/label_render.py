@@ -384,6 +384,93 @@ def build_label_image(now, oz=None):
 
 
 # ----------------------------------------------------------------------
+# Leftovers / food label (the M5Dial's "Food" mode)
+# ----------------------------------------------------------------------
+
+def build_food_label(now):
+    """Food-only label: when it was made and when to toss it.
+
+    Day strip, MADE date/time, a "What:" write-in, then Fridge (4 days,
+    inverted hero) and Freezer (3 months) use-by rows, plus the raw-meat note.
+    """
+    W = LABEL_WIDTH_PX
+    BORDER = 4
+    left, right = 24, W - 24
+    fridge = now + timedelta(days=4)
+    freezer = add_months(now, 3)
+
+    def md(dt):
+        s = f"{dt:%a, %b} {dt.day}"
+        return s + (f" '{dt.year % 100:02d}" if dt.year != now.year else "")
+
+    date_str = f"{now:%a, %b} {now.day} · {fmt_time(now)}"
+    f_day, f_lab, f_row, f_what = load_font(30), load_font(21), load_font(34), load_font(30)
+    f_date = fitted_font(date_str, 44, 26, right - left)
+    f_safety = load_font(21)
+
+    strip_h = text_h("Sa", f_day) + 20
+    made_h = 12 + text_h("MADE", f_lab) + 6 + text_h(date_str, f_date) + 12
+    what_h = text_h("What:", f_what) + 30
+    row_h = text_h("Fridge", f_row) + 24
+    safety_h = text_h("Raw", f_safety) + 22
+    H = int(BORDER + strip_h + 2 + made_h + 2 + what_h + row_h * 2 + safety_h + BORDER)
+
+    img = Image.new("RGB", (W, H), WHITE)
+    d = ImageDraw.Draw(img)
+
+    # day strip (same as the fridge label so both scan the same way)
+    active = (now.weekday() + 1) % 7
+    cell_w = (W - 2 * BORDER) / 7
+    for i, lab in enumerate(WEEKDAY_LETTERS):
+        x0, x1 = BORDER + i * cell_w, BORDER + (i + 1) * cell_w
+        cy = BORDER + strip_h / 2
+        col = BLACK
+        if i == active:
+            d.rectangle([x0, BORDER, x1, BORDER + strip_h], fill=BLACK)
+            col = WHITE
+        b = d.textbbox((0, 0), lab, font=f_day)
+        d.text(((x0 + x1) / 2 - (b[2] - b[0]) / 2 - b[0], cy - (b[3] - b[1]) / 2 - b[1]),
+               lab, font=f_day, fill=col)
+    y = BORDER + strip_h
+    d.line([BORDER, y, W - BORDER, y], fill=BLACK, width=2)
+    y += 2
+
+    # MADE
+    draw_left(d, left, y + 12 + text_h("MADE", f_lab) / 2, "MADE", f_lab, BLACK)
+    draw_left(d, left, y + 12 + text_h("MADE", f_lab) + 6 + text_h(date_str, f_date) / 2,
+              date_str, f_date, BLACK)
+    y += made_h
+    d.line([BORDER, y, W - BORDER, y], fill=BLACK, width=2)
+    y += 2
+
+    # What: write-in
+    wcy = y + what_h / 2
+    ww = draw_left(d, left, wcy, "What:", f_what, BLACK)
+    d.line([left + ww + 16, wcy + 16, right, wcy + 16], fill=BLACK, width=2)
+    y += what_h
+
+    # use-by rows
+    d.rectangle([BORDER + 2, y, W - BORDER - 2, y + row_h], fill=BLACK)
+    cy = y + row_h / 2
+    draw_fridge(d, left + 16, cy, 32, WHITE)
+    draw_left(d, left + 42, cy, "Fridge", f_row, WHITE)
+    draw_right(d, right, cy, md(fridge), f_row, WHITE)
+    y += row_h
+    cy = y + row_h / 2
+    draw_snowflake(d, left + 16, cy, 32, BLACK)
+    draw_left(d, left + 42, cy, "Freezer", f_row, BLACK)
+    draw_right(d, right, cy, md(freezer), f_row, BLACK)
+    y += row_h
+
+    _dashed_line(d, left, right, y + 4, BLACK)
+    draw_left(d, left, y + safety_h / 2 + 4, "Raw meat, fish, poultry: 1–2 days",
+              f_safety, BLACK)
+
+    d.rectangle([2, 2, W - 3, H - 3], outline=BLACK, width=2)
+    return img, f"Food {date_str}"
+
+
+# ----------------------------------------------------------------------
 # Compact breast-milk label for the Niimbot B1 (384x240 px = 48x30mm @ 8px/mm)
 # ----------------------------------------------------------------------
 # The B1's little die-cut label can't hold the full fridge matrix, so this is a

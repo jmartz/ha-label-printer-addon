@@ -32,7 +32,7 @@ from brother_ql.conversion import convert
 from brother_ql.backends.helpers import send
 from brother_ql.raster import BrotherQLRaster
 
-from label_render import build_label_image, build_niimbot_milk_label
+from label_render import build_label_image, build_niimbot_milk_label, build_food_label
 import custom_render
 import sticker_render
 
@@ -1115,6 +1115,9 @@ def do_print():
                 return jsonify(status="pending", printed=header_text, oz=oz,
                                printer=printer, reason=reason, detail=str(e),
                                ttl_s=NIIMBOT_PENDING_TTL), 202
+        elif request.values.get("type") == "food":
+            img, header_text = build_food_label(now)
+            dest = print_image(img, load_config()["label"])
         else:
             img, header_text = build_label_image(now, oz)
             dest = print_image(img, load_config()["label"])
