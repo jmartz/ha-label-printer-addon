@@ -104,3 +104,15 @@ success. Since 3.8.0 every Brother job checks the QL's status page
   `label_printer_failed` event in HA (`printer`, `error`, `oz`, `source`) --
   the automation "Label printer - alert when a print fails" turns that into a
   phone notification.
+
+## Toddler sticker button
+
+`POST /sticker` prints a random truck or animal sticker (original line art,
+~55 mm square with a big caption like "DUMP TRUCK!") on the Brother QL.
+Presses within 30 s of the last sticker get `429 {"status":"cooldown"}` and
+don't print (override with `?cooldown=N`). `?key=<name>` forces one design;
+`GET /stickers` lists them. The same picture won't repeat within six presses.
+
+Art lives in `label_printer/stickers/art.py` as SVG; run
+`python3 label_printer/stickers/render.py` (Playwright + Pillow) to rebuild
+the 1-bit PNGs in `stickers/png/` after adding or editing a drawing.

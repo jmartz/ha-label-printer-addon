@@ -17,7 +17,8 @@ RUN apt-get update \
 RUN pip install --no-cache-dir flask brother_ql Pillow qrcode python-barcode bleak websocket-client
 
 WORKDIR /app
-COPY print_server.py label_render.py custom_render.py /app/
+COPY print_server.py label_render.py custom_render.py sticker_render.py /app/
+COPY stickers/png /app/stickers/png
 COPY web /app/web
 
 EXPOSE 8099

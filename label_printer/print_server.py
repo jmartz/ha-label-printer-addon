@@ -34,6 +34,7 @@ from brother_ql.raster import BrotherQLRaster
 
 from label_render import build_label_image, build_niimbot_milk_label
 import custom_render
+import sticker_render
 
 MODEL = "QL-820NWB"
 PRINT_PORT = 9100
@@ -1043,6 +1044,51 @@ def print_niimbot(img, spec, _retry=True):
         time.sleep(3)
         return print_niimbot(img, spec, _retry=False)
     return f"Niimbot B1 ({device_id[:8]}…)"
+
+
+# ----------------------------------------------------------------------
+# Toddler sticker button: random truck/animal sticker on the Brother.
+# A toddler will press it forty times in a row, so presses inside the
+# cooldown are acknowledged (HTTP 429, no alert) but don't print.
+# ----------------------------------------------------------------------
+
+STICKER_COOLDOWN_S = 30
+_sticker_lock = threading.Lock()
+_sticker_last = 0.0
+
+
+@app.post("/sticker")
+def do_sticker():
+    global _sticker_last
+    cooldown = request.values.get("cooldown", type=float)
+    cooldown = STICKER_COOLDOWN_S if cooldown is None else max(0.0, cooldown)
+    with _sticker_lock:
+        wait = _sticker_last + cooldown - time.time()
+        if wait > 0:
+            return jsonify(status="cooldown", retry_in_s=round(wait, 1)), 429
+        _sticker_last = time.time()
+    try:
+        img, key, caption = sticker_render.build_sticker(request.values.get("key"))
+        dest = print_image(img, load_config()["label"])
+    except PrinterNotReady as e:
+        with _sticker_lock:
+            _sticker_last = 0.0          # didn't print: let the next press try
+        print(f"Sticker: {e}", flush=True)
+        notify_print_failed("brother", str(e), None, "sticker button")
+        return jsonify(status="error", error=str(e)), 409
+    except Exception as e:
+        with _sticker_lock:
+            _sticker_last = 0.0
+        print(f"Sticker failed: {e}", flush=True)
+        notify_print_failed("brother", str(e), None, "sticker button")
+        return jsonify(status="error", error=str(e)), 503
+    print(f"Sticker '{caption}' ({key}) to {dest}", flush=True)
+    return jsonify(status="ok", sticker=key, caption=caption, printer_ip=dest)
+
+
+@app.get("/stickers")
+def list_stickers():
+    return jsonify(sticker_render.catalog())
 
 
 @app.post("/print")
