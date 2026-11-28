@@ -79,6 +79,17 @@ globals:
     restore_value: no
     initial_value: 'std::vector<std::string>{"Garbage Truck", "Dump Truck", "Fire Truck", "Digger", "Tractor", "Bus", "Cement Mixer", "Rocket", "Airplane", "Choo Choo", "Helicopter", "Puppy", "Kitty", "Elephant", "Lion", "Fishy", "Owl", "Ducky", "Turtle", "Dino", "Penguin", "Bunny"}'
 
+external_components:
+  # Patched ft5x06 touch driver: a failed I2C read keeps the finger down
+  # instead of reporting a release (which snapped pages mid-swipe).
+  - source:
+      type: git
+      url: https://github.com/jmartz/ha-label-printer-addon
+      ref: main
+      path: esphome/components
+    components: [ft5x06]
+    refresh: 1d
+
 http_request:
   timeout: 8s
 
@@ -225,6 +236,7 @@ touchscreen:
     id: touch
     i2c_id: internal_i2c
     address: 0x38
+    interrupt_pin: GPIO14   # read only when the chip has new data
     display: dial_display
     on_touch:
       - script.execute: touched
