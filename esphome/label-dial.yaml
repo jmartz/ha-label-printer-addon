@@ -33,9 +33,12 @@ captive_portal:
 # =====================================================================
 #   Swipe left/right: Milk <-> Food <-> Toddler. Pages slide with your
 #   finger and snap into place (LVGL tileview).
-#   Milk:    turn knob for oz (starts "-.-"), press -> breast-milk label
-#   Food:    press -> leftovers label (made date, fridge/freezer use-by)
-#   Toddler: starts on "Mystery!"; turn knob to pick a sticker, press to print
+#   PRINT:   touch and hold the screen (no swipe) ~1 s -- a ring fills
+#            clockwise from 12 o'clock and prints when it closes. The
+#            physical button still prints too.
+#   Milk:    turn knob for oz (starts "-.-"), hold -> breast-milk label
+#   Food:    hold -> leftovers label (made date, fridge/freezer use-by)
+#   Toddler: starts on "Mystery!"; turn knob to pick a sticker, hold to print
 #            (the add-on enforces a 30 s cooldown). Back to Mystery after each
 #            print.
 #   After 2 minutes untouched it slides back to Milk, so a 3am press never
@@ -68,6 +71,26 @@ globals:
     initial_value: 'false'
   - id: last_activity
     type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: hold_active        # finger down and hasn't moved
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: hold_fired
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: hold_t0
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: hold_x0
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: hold_y0
+    type: int
     restore_value: no
     initial_value: '0'
   - id: sticker_keys
@@ -239,7 +262,26 @@ touchscreen:
     interrupt_pin: GPIO14   # read only when the chip has new data
     display: dial_display
     on_touch:
-      - script.execute: touched
+      - lambda: |-
+          id(last_activity) = millis();
+          id(hold_x0) = touch.x;
+          id(hold_y0) = touch.y;
+          id(hold_t0) = millis();
+          id(hold_fired) = false;
+          id(hold_active) = !id(busy);
+      - if:
+          condition:
+            lambda: 'return id(hold_active);'
+          then:
+            - script.execute: hold_watch
+    on_update:
+      - lambda: |-
+          if (!id(hold_active) || touches.empty()) return;
+          int dx = touches[0].x - id(hold_x0);
+          int dy = touches[0].y - id(hold_y0);
+          if (dx * dx + dy * dy > 14 * 14) id(hold_active) = false;   // it's a swipe
+    on_release:
+      - lambda: 'id(hold_active) = false;'
 
 script:
   - id: touched            # any interaction keeps the current page alive
@@ -278,6 +320,73 @@ script:
             lv_obj_add_flag(id(lbl_myst), LV_OBJ_FLAG_HIDDEN);
             lv_obj_add_flag(id(hint_toddler), LV_OBJ_FLAG_HIDDEN);
           }
+  - id: hold_watch         # ring fills clockwise over ~1 s, then prints
+    mode: restart
+    then:
+      - delay: 150ms         # don't flash the ring at the start of a swipe
+      - lambda: |-
+          static const uint32_t colors[] = {0x4FC3F7, 0xFFA726, 0xFFD133};
+          lv_obj_set_style_arc_color(id(hold_arc), lv_color_hex(colors[id(mode)]), LV_PART_INDICATOR);
+      - while:
+          condition:
+            lambda: 'return id(hold_active) && !id(hold_fired);'
+          then:
+            - lambda: |-
+                uint32_t el = millis() - id(hold_t0);
+                int pct = el <= 150 ? 0 : (int) std::min<uint32_t>(100, (el - 150) * 100 / 850);
+                lv_obj_remove_flag(id(hold_arc), LV_OBJ_FLAG_HIDDEN);
+                lv_arc_set_value(id(hold_arc), pct);
+                if (pct >= 100) id(hold_fired) = true;
+            - if:
+                condition:
+                  lambda: 'return id(hold_fired);'
+                then:
+                  - script.execute: do_print
+                  - delay: 350ms
+                else:
+                  - delay: 16ms
+      - lambda: |-
+          lv_obj_add_flag(id(hold_arc), LV_OBJ_FLAG_HIDDEN);
+          lv_arc_set_value(id(hold_arc), 0);
+  - id: do_print
+    then:
+      - if:
+          condition:
+            lambda: 'return id(busy);'
+          then:
+            - logger.log: "busy, print ignored"
+          else:
+            - lambda: |-
+                id(busy) = true;
+                id(last_activity) = millis();
+                lv_label_set_text(id(lbl_status), "printing...");
+                lv_obj_set_style_text_color(id(lbl_status), lv_color_hex(0x40E659), 0);
+                lv_obj_remove_flag(id(lbl_status), LV_OBJ_FLAG_HIDDEN);
+            - http_request.post:
+                url: !lambda |-
+                  const std::string base = "http://192.168.10.35:8099";
+                  if (id(mode) == 1) return base + "/print?type=food";
+                  if (id(mode) == 2) {
+                    if (id(sticker_idx) < 0) return base + "/sticker";
+                    return base + "/sticker?key=" + id(sticker_keys)[id(sticker_idx)];
+                  }
+                  if (id(oz_set)) return str_sprintf("%s/print?oz=%.1f", base.c_str(), id(oz_value));
+                  return base + "/print";
+                on_response:
+                  then:
+                    - lambda: |-
+                        int code = response->status_code;
+                        const char *txt = code == 200 ? (id(mode) == 2 ? "Here it comes!" : "Printed!")
+                                        : code == 429 ? "wait a little..." : "printer problem";
+                        lv_label_set_text(id(lbl_status), txt);
+                        lv_obj_set_style_text_color(id(lbl_status),
+                            lv_color_hex(code == 200 ? 0x40E659 : 0xF25A4D), 0);
+                on_error:
+                  then:
+                    - lambda: |-
+                        lv_label_set_text(id(lbl_status), "can't reach printer");
+                        lv_obj_set_style_text_color(id(lbl_status), lv_color_hex(0xF25A4D), 0);
+            - script.execute: finish
   - id: finish
     then:
       - delay: 2500ms
@@ -306,6 +415,29 @@ lvgl:
   bg_color: 0x000000
   top_layer:
     widgets:
+      - arc:
+          id: hold_arc
+          align: CENTER
+          width: 236
+          height: 236
+          rotation: 270
+          start_angle: 0
+          end_angle: 360
+          min_value: 0
+          max_value: 100
+          value: 0
+          arc_width: 10
+          arc_opa: TRANSP
+          bg_opa: TRANSP
+          clickable: false
+          hidden: true
+          indicator:
+            arc_width: 10
+            arc_color: 0xFFD133
+            arc_rounded: true
+          knob:
+            bg_opa: TRANSP
+            pad_all: 0
       - label:
           id: lbl_status
           align: TOP_MID
@@ -364,7 +496,7 @@ lvgl:
                   - label:
                       align: TOP_MID
                       y: 188
-                      text: "turn, then press"
+                      text: "turn, then hold"
                       text_font: font_hint
                       text_color: 0x888888
                   - obj:
@@ -424,7 +556,7 @@ lvgl:
                   - label:
                       align: TOP_MID
                       y: 188
-                      text: "press to print"
+                      text: "hold to print"
                       text_font: font_hint
                       text_color: 0x888888
                   - obj:
@@ -503,7 +635,7 @@ lvgl:
                       id: hint_toddler
                       align: TOP_MID
                       y: 188
-                      text: "press to print"
+                      text: "hold to print"
                       text_font: font_hint
                       text_color: 0x888888
                   - obj:
@@ -595,42 +727,7 @@ binary_sensor:
         pullup: true
     on_press:
       - script.execute: touched
-      - if:
-          condition:
-            lambda: 'return id(busy);'
-          then:
-            - logger.log: "busy, press ignored"
-          else:
-            - lambda: |-
-                id(busy) = true;
-                lv_label_set_text(id(lbl_status), "printing...");
-                lv_obj_set_style_text_color(id(lbl_status), lv_color_hex(0x40E659), 0);
-                lv_obj_remove_flag(id(lbl_status), LV_OBJ_FLAG_HIDDEN);
-            - http_request.post:
-                url: !lambda |-
-                  const std::string base = "http://192.168.10.35:8099";
-                  if (id(mode) == 1) return base + "/print?type=food";
-                  if (id(mode) == 2) {
-                    if (id(sticker_idx) < 0) return base + "/sticker";
-                    return base + "/sticker?key=" + id(sticker_keys)[id(sticker_idx)];
-                  }
-                  if (id(oz_set)) return str_sprintf("%s/print?oz=%.1f", base.c_str(), id(oz_value));
-                  return base + "/print";
-                on_response:
-                  then:
-                    - lambda: |-
-                        int code = response->status_code;
-                        const char *txt = code == 200 ? (id(mode) == 2 ? "Here it comes!" : "Printed!")
-                                        : code == 429 ? "wait a little..." : "printer problem";
-                        lv_label_set_text(id(lbl_status), txt);
-                        lv_obj_set_style_text_color(id(lbl_status),
-                            lv_color_hex(code == 200 ? 0x40E659 : 0xF25A4D), 0);
-                on_error:
-                  then:
-                    - lambda: |-
-                        lv_label_set_text(id(lbl_status), "can't reach printer");
-                        lv_obj_set_style_text_color(id(lbl_status), lv_color_hex(0xF25A4D), 0);
-            - script.execute: finish
+      - script.execute: do_print
 
 debug:
   update_interval: 30s
